@@ -2,7 +2,8 @@ import os
 import json
 import aiohttp
 
-from fastapi import FastAPI, APIRouter, BackgroundTasks
+from fastapi import FastAPI, APIRouter
+from fastapi.concurrency import run_in_threadpool
 from datetime import datetime, timedelta
 
 from typing import Tuple
@@ -52,6 +53,20 @@ def build_url(endpoint: str, source_type: str = "cwa") -> str:
             raise ValueError("Provided source type not available.")
 
 
+async def store_before_responding(upload, data: str, bucket_name: str, blob_name: str):
+    """Run the (blocking) GCS upload in a worker thread and wait for it.
+
+    The upload used to be a FastAPI BackgroundTask, i.e. it ran after the
+    response was sent. Cloud Run throttles the CPU of an instance that has no
+    request in flight, so on a freshly started instance the first GCS call
+    stalled until the next request arrived or it timed out. Storing before
+    responding keeps the CPU allocated, and a failed upload now surfaces as a
+    500 that Cloud Scheduler retries instead of a log line nobody sees.
+    """
+
+    await run_in_threadpool(upload, data, bucket_name, blob_name)
+
+
 @request_with_restries
 async def get_data(endpoint: str, source_type: str = "cwa") -> Tuple[int, str]:
 
@@ -73,7 +88,7 @@ async def get_data(endpoint: str, source_type: str = "cwa") -> Tuple[int, str]:
 
 
 @router.get("/weather", status_code=200)
-async def get_weather_data(background_tasks: BackgroundTasks):
+async def get_weather_data():
 
     logger.info("`weather` endpoint has been triggered.")
 
@@ -92,13 +107,13 @@ async def get_weather_data(background_tasks: BackgroundTasks):
     # time and repeats are skipped; see store_weather_snapshot.
     blob_name = f"weather_data/{date}/{date_hhmm}.json"
 
-    background_tasks.add_task(upload_weather_snapshot, data, GCS_BUCKET, blob_name)
+    await store_before_responding(upload_weather_snapshot, data, GCS_BUCKET, blob_name)
 
     logger.info("Request complete.")
 
 
 @router.get("/weather_station", status_code=200)
-async def get_weather_station_info(stn_type: str, background_tasks: BackgroundTasks):
+async def get_weather_station_info(stn_type: str):
 
     logger.info(f"`weather_station` endpoint has been triggered with {stn_type} type.")
 
@@ -120,13 +135,13 @@ async def get_weather_station_info(stn_type: str, background_tasks: BackgroundTa
 
     blob_name = f"weather_station/{stn_type}/{date}/{date_hhmm}.json"
 
-    background_tasks.add_task(upload_gcs, data, GCS_BUCKET, blob_name)
+    await store_before_responding(upload_gcs, data, GCS_BUCKET, blob_name)
 
     logger.info("Request complete.")
 
 
 @router.get("/rain_fall_station", status_code=200)
-async def get_rain_fall_station_data(background_tasks: BackgroundTasks):
+async def get_rain_fall_station_data():
 
     logger.info(f"`rain_fall_station` endpoint has been triggered.")
 
@@ -142,6 +157,6 @@ async def get_rain_fall_station_data(background_tasks: BackgroundTasks):
 
     blob_name = f"rain_fall/{date}/{date_hhmm}.json"
 
-    background_tasks.add_task(upload_gcs, data, GCS_BUCKET, blob_name)
+    await store_before_responding(upload_gcs, data, GCS_BUCKET, blob_name)
 
     logger.info("Request complete.")
