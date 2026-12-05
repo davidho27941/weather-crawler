@@ -9,7 +9,7 @@ from typing import Tuple
 
 from .logger import get_logger
 from .decorators import request_with_restries
-from .backgroud_task import upload_gcs
+from .backgroud_task import upload_gcs, upload_weather_snapshot
 
 
 logger = get_logger(__name__)
@@ -87,9 +87,12 @@ async def get_weather_data(background_tasks: BackgroundTasks):
 
     data = add_ingestion_time(responce_text, full_date)
 
+    # Fetch-time name, used only when the response has no parseable
+    # observation time. Normally the object is named after the observation
+    # time and repeats are skipped; see store_weather_snapshot.
     blob_name = f"weather_data/{date}/{date_hhmm}.json"
 
-    background_tasks.add_task(upload_gcs, data, GCS_BUCKET, blob_name)
+    background_tasks.add_task(upload_weather_snapshot, data, GCS_BUCKET, blob_name)
 
     logger.info("Request complete.")
 
