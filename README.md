@@ -28,6 +28,23 @@ Set the following variables before running the application:
 - `GCS_BUCKET` – bucket name used to store JSON files
 - `GCP_PROJECT_ID` – Google Cloud project containing the bucket
 
+## How `/v1/weather` stores data
+The CWA API returns only the latest observation, so the endpoint is meant to
+be polled more often than CWA publishes (every 5 minutes for a 10-minute
+feed). Objects are named after the observation time in UTC, not the fetch
+time, and repeats are not stored again:
+
+- `weather_data/<obs date>/<HH_MM>.json`: first copy of an observation
+- `weather_data/<obs date>/<HH_MM>.rev-<sha8>.json`: the same observation
+  fetched later with different values (CWA sometimes corrects a station)
+- same observation with the same values: nothing is written
+- response without a parseable observation time: stored under the fetch-time
+  name `weather_data/<fetch date>/<HH_MM>.json`
+
+The service account needs `roles/storage.objectCreator` and
+`roles/storage.objectViewer` on the bucket: the content digest of an
+existing object is read from its metadata before deciding whether to write.
+
 ## Usage
 Start the service with:
 ```bash
