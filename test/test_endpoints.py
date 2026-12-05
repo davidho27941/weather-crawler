@@ -2,10 +2,15 @@ import json
 
 import pytest
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import weather_crawler.api as api
-from app import app
+
+# Same wiring as app.py. Built here because CI runs `pytest test/`, which
+# does not put the repo root (where app.py lives) on sys.path.
+app = FastAPI()
+app.include_router(api.router)
 
 
 @pytest.fixture
