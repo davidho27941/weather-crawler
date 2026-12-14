@@ -2,16 +2,17 @@ import os
 import json
 import aiohttp
 
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 from fastapi.concurrency import run_in_threadpool
 from datetime import datetime, timedelta
 
-from typing import Tuple
+from typing import Optional, Tuple
 
 from .logger import get_logger
 from .decorators import request_with_restries
 from .backgroud_task import upload_gcs, upload_weather_snapshot
-
+from . import codis
 
 logger = get_logger(__name__)
 
@@ -160,3 +161,55 @@ async def get_rain_fall_station_data():
     await store_before_responding(upload_gcs, data, GCS_BUCKET, blob_name)
 
     logger.info("Request complete.")
+
+
+@router.get("/codis_daily")
+async def get_codis_daily(
+    stn_type: str,
+    month: Optional[str] = None,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(codis.MAX_STATIONS_PER_CALL, ge=1),
+):
+    """Fetch CODiS daily reports (one station-month each) and store them.
+
+    ``month`` is YYYY-MM and defaults to the month of yesterday in Taipei.
+    ``offset`` / ``limit`` select a slice of the stations of ``stn_type``:
+    a call handles at most ``codis.MAX_STATIONS_PER_CALL`` stations so that
+    it finishes inside the Cloud Run request timeout.
+
+    Responds 500 when any station failed, so that Cloud Scheduler retries;
+    reports are overwritten, so a retry is harmless.
+    """
+
+    if stn_type not in codis.STN_TYPES:
+        raise HTTPException(422, f"stn_type must be one of {codis.STN_TYPES}.")
+
+    if limit > codis.MAX_STATIONS_PER_CALL:
+        raise HTTPException(
+            422, f"limit must be at most {codis.MAX_STATIONS_PER_CALL}."
+        )
+
+    month = month or codis.default_month()
+
+    try:
+        codis.parse_month(month)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+    station_ids = codis.load_stations(stn_type)[offset : offset + limit]
+
+    logger.info(
+        f"`codis_daily` endpoint has been triggered: {month=} {stn_type=} "
+        f"{offset=} {limit=} stations={len(station_ids)}."
+    )
+
+    async def store(data: str, blob_name: str):
+        await store_before_responding(upload_gcs, data, GCS_BUCKET, blob_name)
+
+    summary = await codis.crawl_month(month, stn_type, station_ids, store)
+
+    logger.info("Request complete.")
+
+    ok = not summary["failed"] and not summary["not_attempted"]
+
+    return JSONResponse(summary, status_code=200 if ok else 500)

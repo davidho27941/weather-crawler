@@ -55,6 +55,26 @@ Available endpoints:
 - `GET /v1/weather`
 - `GET /v1/weather_station?stn_type=<manned|unmanned>`
 - `GET /v1/rain_fall_station`
+- `GET /v1/codis_daily?stn_type=<cwb|auto_C0|auto_C1|agr>[&month=YYYY-MM][&offset=N][&limit=N]`
+
+### `/v1/codis_daily`
+
+Fetches daily values from CWA's CODiS site (one request per station-month)
+for the stations in `weather_crawler/codis_stations.csv`, and stores each
+raw response as `codis_daily/<YYYY-MM>/<station_id>.json`. Used to
+cross-check the daily totals derived from `/v1/weather`.
+
+- `month` defaults to the month of yesterday in Asia/Taipei.
+- One call handles at most 80 stations (`limit`), so that it finishes inside
+  the 300 s request timeout; use `offset` for the rest.
+- Requests are sequential and one second apart. Objects are overwritten, so
+  repeating a call is harmless.
+- The response lists stations with an `empty` report (nothing stored) and
+  `failed` ones. Any failure makes the response a 500.
+
+CODiS is a website endpoint, not a published API. `codis_stations.csv` is a
+snapshot (2026-12-14) of the stations this project observes that CODiS also
+lists; it is not refreshed automatically.
 
 ## Testing
 Run tests using:
